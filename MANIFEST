@@ -134,6 +134,7 @@ t/rt_81911.t
 t/rt_101579.t
 t/sql_type_cast.t
 t/odbc_describe_parameter.t
+t/async_dbi.t
 unicode_helper.c
 unicode_helper.h
 if_you_are_taking_over_this_code.txt
