@@ -361,6 +361,9 @@ static int build_results(pTHX_ SV *sth,
    imp_sth->ColNames = NULL;
    imp_sth->RowBuffer = NULL;
    imp_sth->RowCount = -1;
+#ifdef DBIcf_Async
+   imp_sth->async_pending = 0;
+#endif
 
    imp_sth->odbc_column_display_size = imp_dbh->odbc_column_display_size;
    imp_sth->odbc_utf8_on = imp_dbh->odbc_utf8_on;
@@ -2830,6 +2833,117 @@ static SQLRETURN bind_columns(
 /*   -1 - unknown count                                                 */
 /*                                                                      */
 /*======================================================================*/
+static IV odbc_st_execute_finish(
+    SV *sth, imp_sth_t *imp_sth, RETCODE rc, int outparams)
+{
+    dTHX;
+    D_imp_dbh_from_sth;
+    SQLLEN ret;
+
+    /*
+     * Call dbd_error if we get SQL_SUCCESS_WITH_INFO as there may
+     * be some status msgs for us.
+     */
+    if (SQL_SUCCESS_WITH_INFO == rc) {
+        dbd_error(sth, rc, "st_execute/SQLExecute");
+    }
+
+    if (!SQL_SUCCEEDED(rc) && rc != SQL_NO_DATA) {
+        dbd_error(sth, rc, "st_execute/SQLExecute");
+        if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 3))
+            TRACE1(imp_dbh, "    -dbd_st_execute_iv(%p)=-2\n", sth);
+        return -2;
+    }
+
+    /*
+     * If SQLExecute executes a searched update, insert, or delete statement
+     * that does not affect any rows at the data source, the call to
+     * SQLExecute returns SQL_NO_DATA.
+     */
+    if (rc != SQL_NO_DATA) {
+        RETCODE rc2;
+        rc2 = SQLRowCount(imp_sth->hstmt, &imp_sth->RowCount);
+        if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 7))
+            TRACE2(imp_dbh, "    SQLRowCount=%d (rows=%"IVdf")\n",
+                   rc2,
+                   (IV)(SQL_SUCCEEDED(rc2) ? imp_sth->RowCount : -1));
+        if (!SQL_SUCCEEDED(rc2)) {
+            dbd_error(sth, rc2, "st_execute/SQLRowCount");
+            imp_sth->RowCount = -1;
+            DBIc_ROW_COUNT(imp_sth) = -1;
+        } else {
+            DBIc_ROW_COUNT(imp_sth) = imp_sth->RowCount;
+        }
+
+        if (imp_sth->odbc_force_rebind) {
+            odbc_clear_result_set(sth, imp_sth);
+        }
+    } else {
+        if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 7))
+            TRACE0(imp_dbh,
+                   "    SQL_NO_DATA...resetting done_desc!\n");
+        imp_sth->done_desc = 0;
+        imp_sth->RowCount = 0;
+        DBIc_ROW_COUNT(imp_sth) = 0;
+    }
+
+    {
+        SQLSMALLINT flds = 0;
+        SQLRETURN sts;
+
+        if (!SQL_SUCCEEDED(sts = SQLNumResultCols(imp_sth->hstmt, &flds))) {
+            dbd_error(sth, sts, "dbd_describe/SQLNumResultCols");
+            return -2;
+        }
+        if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 4))
+            TRACE1(imp_dbh, "    SQLNumResultCols=0 (flds=%d)\n", flds);
+        if (flds == 0) {
+            if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 4))
+                TRACE2(imp_dbh,
+                       "    Not a result-set nflds=(%d,%d), resetting done_desc\n",
+                       flds, DBIc_NUM_FIELDS(imp_sth));
+            imp_sth->done_desc = 0;
+        }
+    }
+
+    if (!imp_sth->done_desc) {
+        if (!dbd_describe(sth, imp_sth, 0)) {
+            if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 3)) {
+                TRACE0(imp_sth,
+                       "    !!dbd_describe failed, dbd_st_execute_iv #1...!\n");
+            }
+            if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 3))
+                TRACE1(imp_dbh, "    -dbd_st_execute_iv(%p)=-2\n", sth);
+            return -2;
+        }
+    }
+
+    if (DBIc_NUM_FIELDS(imp_sth) > 0) {
+        DBIc_ACTIVE_on(imp_sth);
+        if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 4)) {
+            TRACE1(imp_sth, "    have %d fields\n",
+                   DBIc_NUM_FIELDS(imp_sth));
+        }
+    } else {
+        if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 4)) {
+            TRACE0(imp_dbh, "    got no rows: resetting ACTIVE, moreResults\n");
+        }
+        imp_sth->moreResults = 0;
+        DBIc_ACTIVE_off(imp_sth);
+    }
+
+    if (outparams) {
+        odbc_handle_outparams(aTHX_ imp_sth, DBIc_TRACE_LEVEL(imp_sth));
+    }
+
+    ret = (imp_sth->RowCount == -1 ? -1 : imp_sth->RowCount);
+
+    if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 3))
+        TRACE2(imp_dbh, "    -dbd_st_execute_iv(%p)=%"IVdf"\n", sth, ret);
+
+    return ret;
+}
+
 int dbd_st_execute(
     SV *sth, imp_sth_t *imp_sth)
 {
@@ -2860,7 +2974,6 @@ IV dbd_st_execute_iv(
     RETCODE rc;
     D_imp_dbh_from_sth;
     int outparams = 0;
-    SQLLEN ret;
 
     if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 3))
         TRACE1(imp_dbh, "    +dbd_st_execute_iv(%p)\n", sth);
@@ -2943,6 +3056,20 @@ IV dbd_st_execute_iv(
     }
 
 
+#ifdef DBIcf_Async
+    if (DBIc_ASYNC(imp_sth)) {
+        RETCODE arc = SQLSetStmtAttr(imp_sth->hstmt,
+                                     SQL_ATTR_ASYNC_ENABLE,
+                                     (SQLPOINTER) SQL_ASYNC_ENABLE_ON,
+                                     SQL_IS_UINTEGER);
+        if (!SQL_SUCCEEDED(arc)) {
+            dbd_error(sth, arc, "st_execute/SQLSetStmtAttr(SQL_ATTR_ASYNC_ENABLE)");
+            return -2;
+        }
+        imp_sth->async_pending = 0;
+    }
+#endif
+
     if (imp_sth->odbc_exec_direct) {
         /* statement ready for SQLExecDirect */
         if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 5)) {
@@ -2962,6 +3089,17 @@ IV dbd_st_execute_iv(
      * return SQL_STILL_EXECUTING until it has finished.
      * Grab whatever messages occur during execution...
      */
+#ifdef DBIcf_Async
+    if (DBIc_ASYNC(imp_sth) && rc == SQL_STILL_EXECUTING) {
+        imp_sth->async_pending = 1;
+        DBIc_ASYNC_WANT_READ_on(imp_sth);
+        DBIc_ASYNC_WANT_READ_on(imp_dbh);
+        DBIh_ASYNC_SET_WOULDBLOCK(sth, imp_sth);
+        if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 3))
+            TRACE1(imp_dbh, "    -dbd_st_execute_iv(%p)=0 (SQL_STILL_EXECUTING)\n", sth);
+        return 0;
+    }
+#endif
     while (rc == SQL_STILL_EXECUTING){
         dbd_error(sth, rc, "st_execute/SQLExecute");
 
@@ -3017,189 +3155,63 @@ IV dbd_st_execute_iv(
         rc = SQL_NEED_DATA;  /*  So the loop continues ...  */
     }
 
-    /*
-     * Call dbd_error if we get SQL_SUCCESS_WITH_INFO as there may
-     * be some status msgs for us.
-     */
-    if (SQL_SUCCESS_WITH_INFO == rc) {
-        dbd_error(sth, rc, "st_execute/SQLExecute");
-    }
-
-    if (!SQL_SUCCEEDED(rc) && rc != SQL_NO_DATA) {
-        dbd_error(sth, rc, "st_execute/SQLExecute");
-        if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 3))
-            TRACE1(imp_dbh, "    -dbd_st_execute_iv(%p)=-2\n", sth);
-        return -2;
-    }
-
-    /*
-     * If SQLExecute executes a searched update, insert, or delete statement
-     * that does not affect any rows at the data source, the call to
-     * SQLExecute returns SQL_NO_DATA.
-     */
-    if (rc != SQL_NO_DATA) {
-
-        /* SWORD num_fields; */
-        RETCODE rc2;
-        rc2 = SQLRowCount(imp_sth->hstmt, &imp_sth->RowCount);
-        if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 7))
-            TRACE2(imp_dbh, "    SQLRowCount=%d (rows=%"IVdf")\n",
-                   rc2,
-                   (IV)(SQL_SUCCEEDED(rc2) ? imp_sth->RowCount : -1));
-        if (!SQL_SUCCEEDED(rc2)) {
-            dbd_error(sth, rc2, "st_execute/SQLRowCount");	/* XXX ? */
-            imp_sth->RowCount = -1;
-            DBIc_ROW_COUNT(imp_sth) = -1;
-        } else {
-            DBIc_ROW_COUNT(imp_sth) = imp_sth->RowCount;
-        }
-
-        /* sanity check for strange circumstances and multiple types of
-         * result sets.  Crazy that it can happen, but it can with
-         * multiple result sets and stored procedures which return
-         * result sets.
-         * This seems to slow things down a bit and is rarely needed.
-         *
-         * This can happen in Sql Server in strange cases where stored
-         * procs have multiple result sets.  Sometimes, if there is an
-         * select then an insert, etc.  Maybe this should be a special
-         * attribute to force a re-describe after every execute? */
-        if (imp_sth->odbc_force_rebind) {
-            /* force calling dbd_describe after each execute */
-            odbc_clear_result_set(sth, imp_sth);
-        }
-    } else {
-        /* SQL_NO_DATA returned, must have no rows :) */
-        /* seem to need to reset the done_desc, but not sure if this is
-         * what we want yet */
-        if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 7))
-            TRACE0(imp_dbh,
-                   "    SQL_NO_DATA...resetting done_desc!\n");
-        imp_sth->done_desc = 0;
-        imp_sth->RowCount = 0;
-        DBIc_ROW_COUNT(imp_sth) = 0;
-        /* Strictly speaking a driver should only return SQL_NO_DATA
-           when a searched insert/update/delete affects no rows and
-           so it is pointless continuing below and calling SQLNumResultCols.
-
-           However, if you run a procedure such as this:
-           CREATE PROCEDURE PERL_DBD_PROC1 (\@i INT) AS
-           DECLARE \@result INT;
-           BEGIN
-             SET \@result = \@i;
-             IF (\@i = 99)
-             BEGIN
-	           UPDATE PERL_DBD_TABLE1 SET i=\@i;
-	           SET \@result = \@i + 1;
-             END;
-             SELECT \@result;
-           END
-
-           to MS SQL Server, it will return SQL_NO_DATA but then
-           SQLNumResultCols will be successful and return 1 column
-           for the result set. As a result, we need to continue below.
-
-           Some versions of freeTDS will return SQLNumResultCols = 1 after a
-           "delete from table" but then give a function sequence error
-           when SQLDescribeCol called. It would have been handy to return 0
-           here to workaround that bug but the above does not allow us to. */
-    }
-
-    /*
-     *  MS SQL Server is very picky wrt to completing a procedure i.e.,
-     *  it says the output bound parameters are not available until the
-     *  procedure is complete and the procedure is not complete until you
-     *  have called SQLMoreResults and it has returned SQL_NO_DATA. So, if you
-     *  call a procedure multiple times in the same statement (e.g., by just
-     *  calling execute) DBD::ODBC will call dbd_describe to describe the first
-     *  execute, discover there is no result-set and call SQLMoreResults - ok,
-     *  but after that, the dbd_describe is done and SQLMoreResults will not
-     *  get called. The following is a kludge to get around this until
-     *  a) DBD::ODBC can be changed to stop skipping over non-result-set
-     *  generating statements and b) the SQLMoreResults calls move out of
-     *  dbd_describe.
-     */
-    {
-        SQLSMALLINT flds = 0;
-        SQLRETURN sts;
-
-        if (!SQL_SUCCEEDED(sts = SQLNumResultCols(imp_sth->hstmt, &flds))) {
-            dbd_error(sth, sts, "dbd_describe/SQLNumResultCols");
-            return -2;
-        }
-        if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 4))
-            TRACE1(imp_dbh, "    SQLNumResultCols=0 (flds=%d)\n", flds);
-        if (flds == 0) {                         /* not a result-set */
-            if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 4))
-                TRACE2(imp_dbh,
-                       "    Not a result-set nflds=(%d,%d), resetting done_desc\n",
-                       flds, DBIc_NUM_FIELDS(imp_sth));
-            imp_sth->done_desc = 0;
-        }
-    }
-
-    if (!imp_sth->done_desc) {
-        /* This needs to be done after SQLExecute for some drivers!	*/
-        /* Especially for order by and join queries.			*/
-        /* See Microsoft Knowledge Base article (#Q124899)		*/
-        /* describe and allocate storage for results (if any needed)	*/
-        if (!dbd_describe(sth, imp_sth, 0)) {
-            if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 3)) {
-                TRACE0(imp_sth,
-                       "    !!dbd_describe failed, dbd_st_execute_iv #1...!\n");
-            }
-            if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 3))
-                TRACE1(imp_dbh, "    -dbd_st_execute_iv(%p)=-2\n", sth);
-            return -2; /* dbd_describe already called dbd_error()	*/
-        }
-    }
-
-    if (DBIc_NUM_FIELDS(imp_sth) > 0) {
-        DBIc_ACTIVE_on(imp_sth);	/* only set for select (?)	*/
-        if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 4)) {
-            TRACE1(imp_sth, "    have %d fields\n",
-                   DBIc_NUM_FIELDS(imp_sth));
-        }
-
-    } else {
-        if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 4)) {
-            TRACE0(imp_dbh, "    got no rows: resetting ACTIVE, moreResults\n");
-        }
-        imp_sth->moreResults = 0;
-        /* flag that we've done the describe to avoid a problem
-         * where calling describe after execute returned no rows
-         * caused SQLServer to provide a description of a query
-         * that didn't quite apply. */
-
-        /* imp_sth->done_desc = 1;  */
-        DBIc_ACTIVE_off(imp_sth);
-    }
-
-    if (outparams) {	/* check validity of bound output SV's	*/
-        odbc_handle_outparams(aTHX_ imp_sth, DBIc_TRACE_LEVEL(imp_sth));
-    }
-
-    /*
-     * JLU: Jon Smirl had:
-     *      return (imp_sth->RowCount == -1 ? -1 : abs(imp_sth->RowCount));
-     * why?  Why do you need the abs() of the rowcount?  Special reason?
-     * The e-mail that accompanied the change indicated that Sybase would return
-     * a negative value for an estimate.  Wouldn't you WANT that to stay
-     * negative?
-     *
-     * dgood: JLU had:
-     *      return imp_sth->RowCount;
-     * Because you return -2 on errors so if you don't abs() it, a perfectly
-     * valid return value will get flagged as an error...
-     */
-    ret = (imp_sth->RowCount == -1 ? -1 : imp_sth->RowCount); /* TO_DO NONESENSE IT IS NOOP */
-
-    if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 3))
-        TRACE2(imp_dbh, "    -dbd_st_execute_iv(%p)=%"IVdf"\n", sth, ret);
-
-
-    return ret;
+    return odbc_st_execute_finish(sth, imp_sth, rc, outparams);
 }
+
+#ifdef DBIcf_Async
+IV odbc_st_async_read_ready(SV *sth, imp_sth_t *imp_sth)
+{
+    dTHX;
+    D_imp_dbh_from_sth;
+    RETCODE rc;
+    int outparams;
+
+    if (!imp_sth->async_pending) {
+        DBIh_ASYNC_CLEAR_WANT(imp_sth);
+        DBIh_ASYNC_CLEAR_WANT(imp_dbh);
+        return 0;
+    }
+
+    if (imp_sth->odbc_exec_direct) {
+        rc = SQLExecDirect(imp_sth->hstmt, imp_sth->statement, SQL_NTS);
+    } else {
+        rc = SQLExecute(imp_sth->hstmt);
+    }
+
+    if (rc == SQL_STILL_EXECUTING) {
+        return -3; /* still executing: return undef without clearing flags */
+    }
+
+    imp_sth->async_pending = 0;
+    DBIh_ASYNC_CLEAR_WANT(imp_sth);
+    DBIh_ASYNC_CLEAR_WANT(imp_dbh);
+    DBIh_CLEAR_ERROR(imp_sth);
+
+    outparams = (imp_sth->out_params_av) ? AvFILL(imp_sth->out_params_av) + 1 : 0;
+    return odbc_st_execute_finish(sth, imp_sth, rc, outparams);
+}
+
+IV odbc_st_async_write_ready(SV *sth, imp_sth_t *imp_sth)
+{
+    return odbc_st_async_read_ready(sth, imp_sth);
+}
+
+int odbc_db_async_read_ready(SV *dbh, imp_dbh_t *imp_dbh)
+{
+    dTHX;
+    PERL_UNUSED_VAR(dbh);
+    DBIh_ASYNC_CLEAR_WANT(imp_dbh);
+    return 1;
+}
+
+int odbc_db_async_write_ready(SV *dbh, imp_dbh_t *imp_dbh)
+{
+    dTHX;
+    PERL_UNUSED_VAR(dbh);
+    DBIh_ASYNC_CLEAR_WANT(imp_dbh);
+    return 1;
+}
+#endif
 
 
 
