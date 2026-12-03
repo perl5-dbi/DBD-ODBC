@@ -272,7 +272,7 @@ _statistics(dbh, sth, catalog, schema, table, unique, quick)
 #ifdef DBIcf_Async
 
 void
-async_read_ready(sth)
+_async_read_ready(sth)
     SV *sth
     PREINIT:
     D_imp_sth(sth);
@@ -289,7 +289,7 @@ async_read_ready(sth)
         XST_mIV(0, ret);
 
 void
-async_write_ready(sth)
+_async_write_ready(sth)
     SV *sth
     PREINIT:
     D_imp_sth(sth);
@@ -340,7 +340,7 @@ MODULE = DBD::ODBC    PACKAGE = DBD::ODBC::db
 #ifdef DBIcf_Async
 
 void
-async_read_ready(dbh)
+_async_read_ready(dbh)
     SV *dbh
     PREINIT:
     D_imp_dbh(dbh);
@@ -353,7 +353,7 @@ async_read_ready(dbh)
         XST_mUNDEF(0);
 
 void
-async_write_ready(dbh)
+_async_write_ready(dbh)
     SV *dbh
     PREINIT:
     D_imp_dbh(dbh);
