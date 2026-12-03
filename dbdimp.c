@@ -1192,6 +1192,13 @@ int dbd_db_disconnect(SV *dbh, imp_dbh_t *imp_dbh)
    /* since most errors imply already disconnected.	*/
    DBIc_ACTIVE_off(imp_dbh);
 
+#ifdef DBIcf_Async
+   if (DBIc_ASYNC_WANT_READ(imp_dbh) || DBIc_ASYNC_WANT_WRITE(imp_dbh)) {
+       DBIh_ASYNC_CLEAR_WANT(imp_dbh);
+       DBIh_ASYNC_NOTIFY_WATCHER(dbh, imp_dbh, -1, "on_unpoll", NULL);
+   }
+#endif
+
    if (imp_dbh->out_connect_string) {
        SvREFCNT_dec(imp_dbh->out_connect_string);
    }
@@ -3582,6 +3589,14 @@ int dbd_st_finish(SV *sth, imp_sth_t *imp_sth)
 
     /* XXX semantics of finish (eg oracle vs odbc) need lots more thought */
     /* re-read latest DBI specs and ODBC manuals */
+#ifdef DBIcf_Async
+    if (DBIc_ASYNC_WANT_READ(imp_sth) || DBIc_ASYNC_WANT_WRITE(imp_sth)
+        || DBIc_ASYNC_WANT_READ(imp_dbh) || DBIc_ASYNC_WANT_WRITE(imp_dbh)) {
+        DBIh_ASYNC_CLEAR_WANT(imp_sth);
+        DBIh_ASYNC_CLEAR_WANT(imp_dbh);
+        DBIh_ASYNC_NOTIFY_WATCHER(sth, imp_sth, -1, "on_unpoll", NULL);
+    }
+#endif
     if (DBIc_ACTIVE(imp_sth) && imp_dbh->hdbc != SQL_NULL_HDBC) {
 
         rc = SQLFreeStmt(imp_sth->hstmt, SQL_CLOSE);/* TBD: 3.0 update */
