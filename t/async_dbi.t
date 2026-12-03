@@ -49,8 +49,8 @@ if ($@) {
 } else {
     ok(defined $rv, 'execute returned defined value');
     if ($sth->{AsyncWantRead}) {
-        is($sth->err, 'DBI_ASYNC_WOULDBLOCK', 'err is DBI_ASYNC_WOULDBLOCK');
-        is($sth->state, 'HYAS0', 'state is HYAS0');
+        ok(DBI::is_wouldblock($sth), 'DBI::is_wouldblock($sth) is true while executing');
+        is($sth->err, undef, 'would-block does not overload sth->err');
         my $polls = 0;
         my $done;
         while ($sth->{AsyncWantRead} && $polls++ < 100) {

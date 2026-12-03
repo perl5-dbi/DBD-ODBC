@@ -3101,7 +3101,7 @@ IV dbd_st_execute_iv(
         imp_sth->async_pending = 1;
         DBIc_ASYNC_WANT_READ_on(imp_sth);
         DBIc_ASYNC_WANT_READ_on(imp_dbh);
-        DBIh_ASYNC_SET_WOULDBLOCK(sth, imp_sth);
+        /* Signal would-block via AsyncWantRead only (do not overload $h->err) */
         if (DBIc_TRACE(imp_sth, DBD_TRACING, 0, 3))
             TRACE1(imp_dbh, "    -dbd_st_execute_iv(%p)=0 (SQL_STILL_EXECUTING)\n", sth);
         return 0;
