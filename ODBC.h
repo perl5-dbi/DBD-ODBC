@@ -47,4 +47,11 @@ int dbd_st_bind_col(SV *sth, imp_sth_t *imp_sth, SV *col, SV *ref,
                     IV type, SV *attribs);
 AV* dbd_data_sources(SV *drh );
 
+#ifdef DBIcf_Async
+IV odbc_st_async_read_ready(SV *sth, imp_sth_t *imp_sth);
+IV odbc_st_async_write_ready(SV *sth, imp_sth_t *imp_sth);
+int odbc_db_async_read_ready(SV *dbh, imp_dbh_t *imp_dbh);
+int odbc_db_async_write_ready(SV *dbh, imp_dbh_t *imp_dbh);
+#endif
+
 /* end of ODBC.h */

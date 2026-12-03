@@ -184,6 +184,9 @@ struct imp_sth_st {
     int odbc_batch_size;	/* rows in a batch operation */
     int odbc_array_operations;	/* enable/disable inbuilt execute_for_fetch etc */
     int allocated_batch_size;		/* size used for last batch */
+#ifdef DBIcf_Async
+    int async_pending;		/* 1 if SQLExecute/SQLExecDirect returned SQL_STILL_EXECUTING */
+#endif
 };
 #define IMP_STH_EXECUTING	0x0001
 
