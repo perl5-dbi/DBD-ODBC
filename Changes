@@ -5,6 +5,20 @@ use strict;
 
 DBD::ODBC::Changes - Log of significant changes to the DBD::ODBC
 
+1.62_2
+
+  [BUG FIXES]
+
+  Rebind input parameters when a reused placeholder switches between
+  Unicode and narrow strings, even if the buffer address and size stay
+  the same. Added regression coverage for SQL Server VARCHAR columns
+  (GitHub PR #33, co-authored by kawamurashingo).
+
+  [DOCUMENTATION]
+
+  Moved the historical Unicode CHAR/VARCHAR warning into the description
+  of current parameter binding behavior.
+
 1.62_1 2020-02-16
 
   [BUG FIXES]
