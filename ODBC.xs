@@ -269,6 +269,44 @@ _statistics(dbh, sth, catalog, schema, table, unique, quick)
     ST(0) = dbd_st_statistics(dbh, sth, catalog, schema, table,
                               unique, quick) ? &PL_sv_yes : &PL_sv_no;
 
+#ifdef DBIcf_Async
+
+void
+_async_read_ready(sth)
+    SV *sth
+    PREINIT:
+    D_imp_sth(sth);
+    IV ret;
+    CODE:
+    ret = odbc_st_async_read_ready(sth, imp_sth);
+    if (ret == -3)
+        XST_mIV(0, 0);
+    else if (ret < -1)
+        XST_mUNDEF(0);
+    else if (ret == 0)
+        XST_mPV(0, "0E0");
+    else
+        XST_mIV(0, ret);
+
+void
+_async_write_ready(sth)
+    SV *sth
+    PREINIT:
+    D_imp_sth(sth);
+    IV ret;
+    CODE:
+    ret = odbc_st_async_write_ready(sth, imp_sth);
+    if (ret == -3)
+        XST_mIV(0, 0);
+    else if (ret < -1)
+        XST_mUNDEF(0);
+    else if (ret == 0)
+        XST_mPV(0, "0E0");
+    else
+        XST_mIV(0, ret);
+
+#endif
+
  #void
  #DescribeCol(sth, colno)
  #	SV *sth
@@ -298,6 +336,36 @@ _statistics(dbh, sth, catalog, schema, table, unique, quick)
 # database level interface
 # ------------------------------------------------------------
 MODULE = DBD::ODBC    PACKAGE = DBD::ODBC::db
+
+#ifdef DBIcf_Async
+
+void
+_async_read_ready(dbh)
+    SV *dbh
+    PREINIT:
+    D_imp_dbh(dbh);
+    int ret;
+    CODE:
+    ret = odbc_db_async_read_ready(dbh, imp_dbh);
+    if (ret)
+        XST_mYES(0);
+    else
+        XST_mUNDEF(0);
+
+void
+_async_write_ready(dbh)
+    SV *dbh
+    PREINIT:
+    D_imp_dbh(dbh);
+    int ret;
+    CODE:
+    ret = odbc_db_async_write_ready(dbh, imp_dbh);
+    if (ret)
+        XST_mYES(0);
+    else
+        XST_mUNDEF(0);
+
+#endif
 
 void
 _ExecDirect( dbh, stmt )
