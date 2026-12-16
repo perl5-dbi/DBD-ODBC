@@ -18,7 +18,7 @@ require 5.008;
 # see discussion on dbi-users at
 # http://www.nntp.perl.org/group/perl.dbi.dev/2010/07/msg6096.html and
 # http://www.dagolden.com/index.php/369/version-numbers-should-be-boring/
-$DBD::ODBC::VERSION = '1.62_1';
+$DBD::ODBC::VERSION = '1.62_2';
 
 {
     ## no critic (ProhibitMagicNumbers ProhibitExplicitISA)
@@ -671,69 +671,7 @@ DBD::ODBC - ODBC Driver for DBI
 
 =head1 VERSION
 
-This documentation refers to DBD::ODBC version 1.62_1.
-
-
-=head1 WARNING
-
-This version of DBD::ODBC contains a significant fix to unicode when
-inserting into CHAR/VARCHAR columns and it is a change in behaviour
-from 1.45. The change B<only> applies to unicode builds of DBD::ODBC
-(the default on Windows but you can build it for unicode on unix too)
-and char/varchar columns and not nchar/nvarchar columns.
-
-Prior to this release of DBD::ODBC when you are using the unicode
-build of DBD::ODBC and inserted data into a CHAR/VARCHAR columns using
-parameters DBD::ODBC did this:
-
-1 if you set odbc_describe_parameters to 0, (thus preventing DBD::ODBC
-  from calling SQLDescribeParam) parameters for CHAR/VARCHAR columns
-  were bound as SQL_WVARCHAR or SQL_WLONGVARCHAR (depending on the
-  length of the parameter).
-
-2 if you set odbc_force_bind_type then all parameters are bound as you
-  specified.
-
-3 if you override the parameter type in the bind_param method, the
-  type you specified would be used.
-
-4 if the driver does not support SQLDescribeParam or SQLDescribeParam
-  was called and failed then the bind type defaulted as in 1.
-
-5 if none of the above (and I'd guess that is the normal case for most
-  people) then DBD::ODBC calls SQLDescribeParam to find the parameter
-  type. This usually returns SQL_CHAR or SQL_VARCHAR for CHAR/VARCHAR
-  columns unsurprisingly. The parameter was then bound as SQL_VARCHAR.
-
-Items 1 to 4 still apply. 5 now has a different behaviour. In this
-release, DBD::ODBC now looks at your bound data first before using the
-type returned by SQLDescribeParam. If you data looks like unicode
-(i.e., SvUTF8() is true) it now binds the parameter as SQL_WVARCHAR.
-
-What might this might mean to you?
-
-If you had Perl scalars that were bound to CHAR/VARCHAR columns in an
-insert/update/delete and those scalars contained unicode, DBD::ODBC
-would actually pass the individual octets in your scalar not
-characters.  For instance, if you had the Perl scalar "\x{20ac}" (the
-Euro unicode character) and you bound it to a CHAR/VARCHAR, DBD::ODBC
-would pass 0xe2, 0x82, 0xc2 as separate characters because those bytes
-were Perl's UTF-8 encoding of a euro. These would probably be
-interpreted by your database engine as 3 characters in its current
-codepage. If you queried your database to find the length of the data
-inserted you'd probably get back 3, not 1.
-
-However, when DBD::ODBC read that column back in a select
-statement, it would bind the column as SQL_WCHAR and you'd get back 3
-characters with the utf8 flag on (what those characters were depends
-on how your database or driver translates code page characters to wide
-characters).
-
-What should happen now is that if your bound parameters are unicode,
-DBD::ODBC will bind them as wide characters (unicode) and your driver
-or database will attempt to convert them into the code page it is
-using. This means so long as your database can store the data you are
-inserting, when you read it back you should get what you inserted.
+This documentation refers to DBD::ODBC version 1.62_2.
 
 =head1 SYNOPSIS
 
@@ -762,6 +700,19 @@ to test every one and so some tests may fail with some ODBC Drivers.
 This does not mean DBD::ODBC will not work with your ODBC Driver but
 it is worth reporting any test failures on rt.cpan.org or to the
 dbi-users mailing list.
+
+=head2 Unicode parameters in CHAR/VARCHAR columns
+
+In Unicode builds, when C<SQLDescribeParam> reports C<SQL_CHAR>,
+C<SQL_VARCHAR>, or C<SQL_LONGVARCHAR> for an input parameter and the Perl
+scalar has its UTF-8 flag set, DBD::ODBC uses the corresponding wide SQL
+type. A type supplied explicitly through C<bind_param> or
+C<odbc_force_bind_type> takes precedence over the driver-reported type.
+
+The driver or database handles conversion to the target column's
+encoding. The column must be able to represent the characters you pass.
+This behavior was introduced in the 1.46_1 development release and first
+shipped in a stable release in 1.47.
 
 =head2 DBI attribute handling
 
