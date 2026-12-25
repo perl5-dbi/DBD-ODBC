@@ -60,8 +60,10 @@ $affected = $s->execute(2) or BAIL_OUT("Failed to execute insert 2 " . $dbh->err
 is($affected, 1, "affected from execute insert");
 is($s->odbc_rows, $affected, "execute and odbc_rows agree on insert 2 ");
 
+# Ensure every matched row changes, so the count is the same for drivers
+# that return matched rows and those that return changed rows.
 # test update with no rows affected
-$s = $dbh->prepare(q/update PERL_DBD_RT_81911 set a = 1 where a = ?/)
+$s = $dbh->prepare(q/update PERL_DBD_RT_81911 set a = a + 1 where a = ?/)
     or BAIL_OUT("Failed to prepare update " . $dbh->errstr);
 $affected = $s->execute(3) or BAIL_OUT("Failed to execute update " . $dbh->errstr);
 
@@ -75,7 +77,7 @@ is($affected, 1, "affected from execute update 1");
 is($s->odbc_rows, $affected, "execute and odbc_rows agree on update 1");
 
 # test update with 2 rows affected
-$s = $dbh->prepare(q/update PERL_DBD_RT_81911 set a = 1 where a > 0/)
+$s = $dbh->prepare(q/update PERL_DBD_RT_81911 set a = a + 1 where a > 0/)
     or BAIL_OUT("Failed to prepare update 2 " . $dbh->errstr);
 $affected = $s->execute or BAIL_OUT("Failed to execute update 2" . $dbh->errstr);
 
