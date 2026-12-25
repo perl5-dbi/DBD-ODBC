@@ -60,7 +60,13 @@ my $driver_name;
     if ($warning) {
         diag "Your ODBC driver does not support setting ReadOnly";
     }
-    is($dbh->{ReadOnly}, 1, 'ReadOnly set');
+    {
+        # MySQL Connector/ODBC returns SQL_SUCCESS but ignores
+        # SQL_ATTR_ACCESS_MODE and continues to report SQL_MODE_READ_WRITE.
+        local $TODO = 'MySQL Connector/ODBC ignores SQL_ATTR_ACCESS_MODE'
+            if $driver_name =~ /\b(?:lib)?myodbc\d+[aw]?\.(?:so|dll|dylib)\b/i;
+        is($dbh->{ReadOnly}, 1, 'ReadOnly set');
+    }
     $dbh->{ReadOnly} = 0;
     is($dbh->{ReadOnly}, 0, 'ReadOnly cleared');
 }
